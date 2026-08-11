@@ -1,0 +1,9 @@
+﻿* text=auto
+*.jsonl text eol=lf
+*.json text eol=lf
+*.py text eol=lf
+*.md text eol=lf
+*.txt text eol=lf
+*.cff text eol=lf
+*.png binary
+*.pdf binary

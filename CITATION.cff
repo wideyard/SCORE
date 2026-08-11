@@ -1,0 +1,36 @@
+cff-version: 1.2.0
+message: "If you use SCORE in your research, please cite."
+title: "SCORE: Towards Robust Situational Cognitive Reasoning in LLMs"
+authors:
+  - family-names: Wang
+    given-names: Yirui
+    affiliation: "Nankai University"
+  - family-names: Yang
+    given-names: Kaicheng
+    affiliation: "Beijing Deepglint Information Technology Co., Ltd"
+  - family-names: Wang
+    given-names: Yumeng
+    affiliation: "Beijing Deepglint Information Technology Co., Ltd"
+keywords:
+  - LLM evaluation
+  - temporal reasoning
+  - commonsense reasoning
+  - counterfactual reasoning
+  - benchmark
+  - dialogue robustness
+date-released: "2026-08-11"
+license: MIT
+preferred-citation:
+  type: inproceedings
+  title: "SCORE: Towards Robust Situational Cognitive Reasoning in LLMs"
+  authors:
+    - family-names: Wang
+      given-names: Yirui
+    - family-names: Yang
+      given-names: Kaicheng
+    - family-names: Wang
+      given-names: Yumeng
+  year: 2026
+  conference:
+    name: "International Conference on Natural Language Processing and Chinese Computing (NLPCC)"
+  notes: "Paper draft available at docs/paper.pdf"
