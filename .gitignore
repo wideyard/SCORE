@@ -62,6 +62,9 @@ desktop.ini
 data/raw/
 data/converted_full/
 
+# Conversion byproducts (mapping summaries, v6 contradiction cache, ...)
+data/_conversion_reports/
+
 # Experiment outputs (keep only aggregated results)
 predictions/
 bad_cases_*.json

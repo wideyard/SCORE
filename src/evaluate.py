@@ -3,8 +3,8 @@
 
 Reads model credentials from environment variables (or an .env-style
 `api.txt` file placed at the repo root), iterates over all benchmark
-samples in `data/by_dataset/`, queries each model, and writes the
-aggregated results to `results/eval_results.json`.
+samples in `data/score_benchmark.jsonl`, queries each model, and writes
+the aggregated results to `results/eval_results.json`.
 
 Usage:
     # Set credentials via environment variables
@@ -33,14 +33,12 @@ from metrics import exact_match, f1_score
 
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-DATA_ROOT = REPO_ROOT / "data" / "by_dataset"
+DATA_FILE = REPO_ROOT / "data" / "score_benchmark.jsonl"
 DEFAULT_OUT = REPO_ROOT / "results" / "eval_results.json"
 
 
 DEFAULT_DATASETS = [
     ("TimeDial", "T1"),
-    ("TimeQA", "T1"),
-    ("TempReason", "T1"),
     ("UDST-DurationQA", "T1"),
     ("MCTACO", "T1"),
     ("PIQA", "T2"),
@@ -50,11 +48,10 @@ DEFAULT_DATASETS = [
     ("CosmosQA", "T3"),
     ("DROP", "T3"),
     ("narrative-qa", "T3"),
-    ("qasper", "T3"),
     ("SocialIQA", "T3"),
     ("SI-Bench", "T3"),
-    ("UDST-DurationQA", "T4"),
     ("MCTACO", "T4"),
+    ("UDST-DurationQA", "T4"),
 ]
 
 STYLES = ["single", "multi_v1", "multi_v2", "multi_v3", "multi_v4", "multi_v5", "multi_v6"]
@@ -131,35 +128,48 @@ def call_llm(base_url, api_key, model_id, messages, temperature=0.0, timeout=60)
         return ""
 
 
-def iter_samples(data_root, datasets, styles, samples_per_cell):
-    """Yield (dataset, tier, style, sample) tuples to evaluate."""
-    for dataset, tier in datasets:
-        ds_dir = data_root / dataset
-        if not ds_dir.exists():
-            continue
-        for style in styles:
-            f = ds_dir / f"{dataset}_{style}.jsonl"
-            if not f.exists():
+def _style_of(sample):
+    """Map a sample record to one of the 7 canonical style names."""
+    if sample.get("format") == "single_turn":
+        return "single"
+    noise = (sample.get("metadata") or {}).get("noise_style")
+    return f"multi_{noise}" if noise else None
+
+
+def _load_index():
+    """Group all samples of the merged benchmark file by (dataset_name, style)."""
+    index = {}
+    with DATA_FILE.open(encoding="utf-8") as fp:
+        for line in fp:
+            line = line.strip()
+            if not line:
                 continue
-            with f.open(encoding="utf-8") as fp:
-                for idx, line in enumerate(fp):
-                    if idx >= samples_per_cell:
-                        break
-                    line = line.strip()
-                    if not line:
-                        continue
-                    try:
-                        sample = json.loads(line)
-                    except json.JSONDecodeError:
-                        continue
-                    yield dataset, tier, style, sample
+            try:
+                sample = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            key = (sample.get("dataset_name"), _style_of(sample))
+            index.setdefault(key, []).append(sample)
+    return index
 
 
-def build_tasks(creds, models_cfg, data_root, datasets, styles, samples_per_cell):
+def iter_samples(index, datasets, styles, samples_per_cell):
+    """Yield (dataset, tier, style, sample) tuples.
+
+    A dataset may appear under several tiers (e.g. UDST-DurationQA under
+    T1 and T4); its samples are then emitted once per tier cell.
+    """
+    for dataset, tier in datasets:
+        for style in styles:
+            for sample in index.get((dataset, style), [])[:samples_per_cell]:
+                yield dataset, tier, style, sample
+
+
+def build_tasks(models_cfg, index, datasets, styles, samples_per_cell):
     """Build the full task list to execute."""
     tasks = []
     for model in models_cfg:
-        for dataset, tier, style, sample in iter_samples(data_root, datasets, styles, samples_per_cell):
+        for dataset, tier, style, sample in iter_samples(index, datasets, styles, samples_per_cell):
             tasks.append((model, dataset, tier, style, sample))
     return tasks
 
@@ -203,10 +213,6 @@ def main():
     styles = [s.strip() for s in args.styles.split(",") if s.strip()]
     samples_per_cell = args.samples
 
-    if DATA_ROOT not in sys.path:
-        sys.path.insert(0, str(Path(__file__).resolve().parent))
-    from metrics import exact_match, f1_score  # noqa: F401
-
     creds_env = load_credentials_from_env()
     creds_file, models_by_provider = load_credentials_from_file(args.api_file)
     creds = {**creds_file, **creds_env}
@@ -228,7 +234,8 @@ def main():
           f"{samples_per_cell} samples/cell, {args.workers} workers")
     print(f"Models: {[m['name'] for m in selected_models]}")
 
-    tasks = build_tasks(selected_models, DATA_ROOT, DEFAULT_DATASETS, styles, samples_per_cell)
+    sample_index = _load_index()
+    tasks = build_tasks(selected_models, sample_index, DEFAULT_DATASETS, styles, samples_per_cell)
     print(f"Total API calls: {len(tasks)}")
 
     start = time.time()

@@ -6,25 +6,11 @@
 
 A multi-dimensional benchmark for evaluating large language models in
 **realistic, dialogue-based cognitive reasoning** with **adversarial
-conversational noise**. SCORE integrates 14 public upstream datasets into a
+conversational noise**. SCORE integrates 12 public upstream datasets into a
 unified 4-tier cognitive framework and exposes each task under three
 dialogue settings (single-turn QA, multi-turn chitchat, multi-turn
-adversarial), yielding 840 evaluation samples (≈9 700 total sample
-variants) per model.
-
----
-
-## Results at a Glance
-
-| Tier | Capability | Best open-source model | Best closed-source model |
-|------|------------|------------------------|--------------------------|
-| **T1** | Basic Understanding | DeepSeek-V4-Pro 58 % | Doubao-Seed-2.0-Pro 68 % |
-| **T2** | Commonsense Reasoning | Qwen3.5-397B 94 % | Gemini-3.1-Pro 94 % |
-| **T3** | Scenario Comprehension | DeepSeek-V4-Pro 79 % | GPT-5.4 78 % |
-| **T4** | Counterfactual Reasoning | DeepSeek-V4-Pro 70 % | Qwen3.6-Plus 65 % |
-
-**Top overall**: DeepSeek-V4-Pro **70.1 %** > Gemini-3.1-Pro 68.0 % > Doubao-Seed-2.0-Pro 67.9 %
-— see [`results/merged_results_table.md`](results/merged_results_table.md) for the full 12-LLM breakdown.
+adversarial), yielding **8 400 sample variants**
+(12 datasets × 7 dialogue styles × 100 samples).
 
 ---
 
@@ -36,12 +22,12 @@ SCORE is built around two orthogonal axes:
 
 | Tier | Capability | Datasets |
 |------|-----------|----------|
-| **T1** | Basic Understanding (explicit cues, durations, dates) | TimeDial, UDST, MCTACO, TimeQA, TempReason |
+| **T1** | Basic Understanding (explicit cues, durations, dates) | TimeDial, UDST-DurationQA, MCTACO |
 | **T2** | Commonsense Reasoning (implicit world knowledge) | PIQA, HellaSwag, PASTA, TRACIE |
-| **T3** | Scenario Comprehension (multi-hop synthesis) | CosmosQA, DROP, NarrativeQA, SocialIQA, SI-Bench, qasper |
-| **T4** | Counterfactual Reasoning (hypothetical rules) | MCTACO (cf.), UDST (cf.) |
+| **T3** | Scenario Comprehension (multi-hop synthesis) | CosmosQA, DROP, NarrativeQA, SocialIQA, SI-Bench |
+| **T4** | Counterfactual Reasoning (hypothetical rules) | MCTACO (cf.), UDST-DurationQA (cf.) |
 
-### Axis 2: 3 Dialogue Styles
+### Axis 2: 3 Dialogue Styles (7 file-level variants)
 
 | Style | Variants | Description |
 |-------|----------|-------------|
@@ -56,38 +42,29 @@ SCORE is built around two orthogonal axes:
 ```
 score-benchmark/
 ├── data/
-│   └── by_dataset/                 # JSONL files per (dataset, style)
-│       ├── PIQA/
-│       │   ├── PIQA_single.jsonl
-│       │   ├── PIQA_multi_v1.jsonl
-│       │   ├── ...
-│       │   └── PIQA_multi_v6.jsonl
-│       ├── TimeDial/
-│       └── ... (14 datasets)
+│   └── score_benchmark.jsonl     # The full benchmark: 8 400 samples, one JSON object per line
 ├── src/
-│   ├── convert.py                  # Raw datasets → SCORE dialogue format
+│   ├── convert.py                  # Raw upstream datasets → SCORE dialogue format
 │   ├── evaluate.py                 # Multi-LLM evaluation orchestrator
-│   ├── metrics.py                  # EM / F1 / Jaccard metrics
-│   └── visualize.py                # Reproduces the paper's 5 figures
-├── results/
-│   ├── merged_results_table.md     # 12-LLM × 4-tier × 3-style results
-│   ├── chart_data.json             # Flat data behind the figures
-│   └── figures/
-│       ├── fig1_model_performance.png
-│       ├── fig2_model_tier_heatmap.png
-│       └── ... (5 figures)
+│   └── metrics.py                  # EM / F1 / Jaccard metrics
 ├── docs/
 │   └── paper.pdf                   # NLPCC 2026 paper draft
 ├── examples/                       # Single-line sample files for quick preview
+│   ├── README.md
+│   ├── sample_PIQA_single.jsonl
+│   └── sample_TimeDial_multi_v6.jsonl
 ├── requirements.txt
 ├── LICENSE
 └── README.md                       # this file
 ```
 
-Each `*_*.jsonl` file in `data/by_dataset/` contains up to 100 samples in
-the canonical SCORE schema. The paper uses the first 20 per
-(dataset, style) cell; adjust the `--samples` flag of `evaluate.py`
-to taste.
+All 8 400 samples live in the single file `data/score_benchmark.jsonl`
+(one JSON object per line): 12 datasets × 7 styles (`single`,
+`multi_v1` … `multi_v6`) × 100 samples. Every record is
+self-describing — `dataset_name`, `task_type`, `format` and
+`metadata.noise_style` identify which cell it belongs to. Datasets that
+contribute to two tiers (MCTACO, UDST-DurationQA) are listed under both
+T1/T4 at evaluation time.
 
 ### Sample Schema
 
@@ -107,7 +84,7 @@ to taste.
     {"key": "B", "text": "Pour it onto a plate"}
   ],
   "answer_key": ["A"],
-  "metadata": {"split": "train", "dialogue_turns": [...]}
+  "metadata": {"split": "train", "noise_style": "..."}
 }
 ```
 
@@ -129,21 +106,10 @@ pip install -r requirements.txt
 ### 2. Inspect a sample
 
 ```bash
-head -n 1 data/by_dataset/PIQA/PIQA_single.jsonl | python -m json.tool
+head -n 1 data/score_benchmark.jsonl | python -m json.tool
 ```
 
-### 3. Regenerate the paper figures
-
-No API keys needed — this only consumes `results/chart_data.json`.
-
-```bash
-python src/visualize.py
-#   -> Saved: results/figures/fig1_model_performance.png
-#   -> Saved: results/figures/fig2_model_tier_heatmap.png
-#   ...
-```
-
-### 4. Evaluate an LLM against SCORE
+### 3. Evaluate an LLM against SCORE
 
 Define provider credentials either via environment variables or an
 (`.env`-style, never-committed) `api.txt` file at the repo root:
@@ -170,8 +136,11 @@ EOF
 Then run:
 
 ```bash
-# Run all 7 styles on ALL models with 20 samples/cell (~8 400 API calls / model)
+# 20 samples per (dataset, style) cell → 1 960 API calls per model
 python src/evaluate.py --models all --samples 20
+
+# Full pool: 100 samples/cell → 9 800 calls per model
+python src/evaluate.py --models all --samples 100
 
 # Quick smoke test: 1 model, 3 styles, 10 samples
 python src/evaluate.py \
@@ -183,11 +152,11 @@ python src/evaluate.py \
 Raw calls are written to `results/eval_results.json`, plus a per-tier/style
 summary table on stdout.
 
-### 5. Regenerate the benchmark from upstream datasets (optional)
+### 4. Regenerate the benchmark from upstream datasets (optional)
 
 This is only needed if you want to extend the benchmark beyond the
-pre-generated samples in `data/by_dataset/`. First, drop the original
-public datasets under `data/raw/<dataset>/`, then:
+pre-generated samples in `data/score_benchmark.jsonl`. First, drop the
+original public datasets under `data/raw/<dataset>/`, then:
 
 ```bash
 # 100-sample conversion per dataset (does NOT need LLM)
@@ -197,23 +166,24 @@ python src/convert.py
 python src/convert.py --full
 ```
 
+Conversion byproducts (mapping summaries, the v6 contradiction cache,
+before/after examples) are written to `data/_conversion_reports/`,
+which is git-ignored; the benchmark itself is always materialised as
+the single merged `data/score_benchmark.jsonl`.
+
 ---
 
 ## Reproducibility
 
 The paper-reported numbers come from:
 
-* **Models**: 12 LLMs spanning closed- and open-source releases between
+* **Models**: LLMs spanning closed- and open-source releases between
   Feb 2026 and Apr 2026 (Section 4.1 of [`docs/paper.pdf`](docs/paper.pdf)).
 * **Evaluation**: temperature = 0, max output length 512 tokens, exact-match
   scoring on the option-letter set after normalisation (see
   [`src/metrics.py`](src/metrics.py)).
-* **Figures**: regenerated by [`src/visualize.py`](src/visualize.py) reading
-  [`results/chart_data.json`](results/chart_data.json).
 
-The dataset in this repository is the **exact** set used for evaluation, so
-running `evaluate.py` on the same twelve models should reproduce the
-numbers in `merged_results_table.md` to within sampling noise.
+The dataset in this repository is the **exact** set used for evaluation.
 
 ---
 
@@ -243,14 +213,14 @@ homepage).
 
 ## Acknowledgements
 
-SCORE re-uses data from 14 public datasets. We are grateful to their
+SCORE re-uses data from 12 public datasets. We are grateful to their
 creators:
 
-MCTACO (Zhou et al.) · TimeDial (Qin et al.) · UDST-DurationQA (Virgo et
+TimeDial (Qin et al.) · UDST-DurationQA (Virgo et al.) · MCTACO (Zhou et
 al.) · TRACIE (Zhou et al.) · PIQA (Bisk et al.) · HellaSwag (Zellers et
 al.) · PASTA (Ghosh et al.) · CosmosQA (Huang et al.) · DROP (Dua et
 al.) · NarrativeQA (Kočiský et al.) · SocialIQA (Sap et al.) · SI-Bench
-(Huang et al.) · TimeQA (Chen et al.) · TempReason (Tan et al.)
+(Huang et al.)
 
 Each upstream dataset retains its original license; please see the
 [`LICENSE`](LICENSE) file for the full list.

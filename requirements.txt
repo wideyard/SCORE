@@ -1,17 +1,12 @@
 # SCORE Benchmark - Python dependencies
 # Tested with Python 3.10+
+# Note: src/ itself only uses the Python standard library; the packages
+# below are for convenience when analysing evaluation outputs.
 
 # Core
 requests>=2.28.0          # HTTP requests for LLM API calls
 urllib3>=2.0.0           # Standard library fallback
 
-# Data processing
+# Data processing / analysis of eval outputs
 pandas>=2.0.0            # Tabular aggregation of results
 numpy>=1.24.0            # Numerical helpers
-
-# Visualization
-matplotlib>=3.7.0       # Plot generation
-seaborn>=0.12.0          # Heatmaps and statistical plots
-
-# Optional: Jupyter notebooks for interactive analysis
-jupyter>=1.0.0           # Optional, for examples/*.ipynb

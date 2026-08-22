@@ -1,9 +1,9 @@
-﻿#!/usr/bin/env python3
+#!/usr/bin/env python3
 """Convert raw upstream datasets into the SCORE benchmark dialogue format.
 
 This script reads raw datasets from `data/raw/<dataset>/`, transforms each
 sample into one of seven dialogue styles (single + multi_v1..v6), and writes
-the converted samples to `data-converted/<dataset>/{sample,sample_T2,...}/`.
+all converted samples to the single merged file `data/score_benchmark.jsonl`.
 
 For `multi_v6` generation, an LLM call is required to produce a
 counterfactual claim that contradicts the ground-truth context. The LLM
@@ -40,7 +40,8 @@ import os
 
 ROOT = Path('.')
 DATA = ROOT / 'data'
-OUT = ROOT / 'data-converted'
+OUT = DATA / '_conversion_reports'          # conversion byproducts (git-ignored)
+MERGED_OUT = DATA / 'score_benchmark.jsonl'  # final merged benchmark file
 SEED = 42
 
 parser = argparse.ArgumentParser(description='Convert raw datasets into the SCORE benchmark format')
@@ -51,7 +52,10 @@ RUN_MODE = 'full' if args.full else 'sample'
 SAMPLE_N = 10**9 if RUN_MODE == 'full' else 100
 
 ALL_DATASETS = [
-    'ATOMIC','choice-75','CosmosQA','DROP','HellaSwag','LongBench','MCTACO','narrative-qa','OpenPI2.0','pasta','PIQA','ProPara','qasper','SI-Bench','situated_gen','SocialIQA','TempReason','TimeDial','TimeQA','tracie','TRaVelER','TRIP','UDS_T_v1.0','UDST-DurationQA','winogrande'
+    'TimeDial', 'UDST-DurationQA', 'MCTACO',          # T1
+    'PIQA', 'HellaSwag', 'pasta', 'tracie',           # T2
+    'CosmosQA', 'DROP', 'narrative-qa',               # T3
+    'SocialIQA', 'SI-Bench',                          # T3
 ]
 
 TASK_MAP = {
@@ -62,27 +66,11 @@ TASK_MAP = {
     'narrative-qa': 'T3',
     'pasta': 'T2',
     'PIQA': 'T2',
-    'qasper': 'T3',
     'SI-Bench': 'T3',
     'SocialIQA': 'T3',
-    'TempReason': 'T1',
     'TimeDial': 'T1',
-    'TimeQA': 'T1',
     'tracie': 'T2',
     'UDST-DurationQA': 'T1'
-}
-
-SKIP_REASON = {
-    'ATOMIC': '根据你的要求，ATOMIC 不进行改造。',
-    'choice-75': '主标注文件结构不统一且关键标签定义不稳定（含 archived/中间产物），试运行阶段跳过。',
-    'LongBench': '多子任务异构且多数非统一问答标签，单脚本高质量改造风险高，试运行阶段跳过。',
-    'OpenPI2.0': '以过程状态结构化标注为主，缺少统一问答金标字段，试运行阶段跳过。',
-    'ProPara': '原始任务需复杂过程状态对齐与多文件联动，试运行阶段跳过。',
-    'situated_gen': '当前主文件缺少明确答案标签字段，无法保证“全部有正确答案”，跳过。',
-    'TRaVelER': '目录主要为模型结果文件而非原始标注集，避免二次污染，跳过。',
-    'TRIP': '当前可见数据以后处理样例为主，缺少稳定可扩展金标训练集，跳过。',
-    'UDS_T_v1.0': '语义标注表非直接QA样式，改造成对话选择题需要额外任务定义，试运行阶段跳过。',
-    'winogrande': '当前目录无主数据文件，仅README，跳过。'
 }
 
 DATASET_LANG = {
@@ -807,64 +795,10 @@ def convert_piqa():
     return out
 
 
-def flatten_qasper_full_text(full_text):
-    if not isinstance(full_text, list):
-        return ''
-    chunks = []
-    for sec in full_text:
-        if not isinstance(sec, dict):
-            continue
-        name = sec.get('section_name') or ''
-        paras = sec.get('paragraphs') or []
-        if name:
-            chunks.append(f"[Section] {name}")
-        for p in paras:
-            if isinstance(p, str):
-                chunks.append(p)
-    return '\n'.join(chunks)
 
 
-def convert_qasper():
-    data = json.loads((DATA / 'qasper' / 'qasper-train-v0.3.json').read_text(encoding='utf-8', errors='ignore'))
-    out = []
-    for pid, paper in data.items():
-        if len(out) >= SAMPLE_N:
-            break
-        abstract = paper.get('abstract', '')
-        full_txt = flatten_qasper_full_text(paper.get('full_text'))
-        context = (abstract + '\n\n' + full_txt).strip()
-        if not context:
-            continue
 
-        # build local answer pool for better distractor relevance
-        local_pool = []
-        for qa in paper.get('qas', []):
-            for a in qa.get('answers', []):
-                txt = a.get('answer', {}).get('free_form_answer')
-                if txt:
-                    local_pool.append(txt)
 
-        for qidx, qa in enumerate(paper.get('qas', [])):
-            if len(out) >= SAMPLE_N:
-                break
-            q = qa.get('question', '')
-            answers = []
-            for a in qa.get('answers', []):
-                txt = a.get('answer', {}).get('free_form_answer')
-                if txt:
-                    answers.append(txt)
-            if not q or not answers:
-                continue
-            ans = answers[0]
-            rng = seeded_rng(f'{pid}-{qidx}')
-            cands = [x for x in local_pool if x != ans]
-            rng.shuffle(cands)
-            distract = cands[:3]
-            if len(distract) < 3:
-                distract += context_distractors(context, ans, 3 - len(distract))
-            opts = [ans] + distract[:3]
-            out.append((f'{pid}-{qidx}', context, q, opts, [ans], {'split': 'train'}))
-    return out[:SAMPLE_N]
 
 
 def convert_si_bench():
@@ -906,33 +840,7 @@ def convert_socialiqa():
     return out
 
 
-def convert_tempreason():
-    path = DATA / 'TempReason' / 'train_l1.json'
-    pool = []
-    out = []
-    for i, line in enumerate(path.read_text(encoding='utf-8', errors='ignore').splitlines()):
-        if len(out) >= SAMPLE_N:
-            break
-        try:
-            obj = json.loads(line)
-        except Exception:
-            continue
-        ans_list = obj.get('text_answers', {}).get('text', [])
-        if not ans_list:
-            continue
-        ans = ans_list[0]
-        rng = seeded_rng(obj.get('id', str(i)))
-        neg = [x for x in pool if x != ans]
-        rng.shuffle(neg)
-        opts = [ans] + neg[:3]
-        if len(opts) < 4:
-            opts += ['Unknown time', 'Not enough information', 'Different date'][:4 - len(opts)]
-        context = f"Reference date: {obj.get('date', '')}"
-        out.append((obj.get('id', f'tempreason-{i}'), context, obj.get('question', ''), opts, [ans], {'split': 'train_l1'}))
-        pool.append(ans)
-        if len(pool) > 5000:
-            pool.pop(0)
-    return out
+
 
 
 def convert_timedial():
@@ -963,31 +871,7 @@ def convert_timedial():
     return out
 
 
-def convert_timeqa():
-    path = DATA / 'TimeQA' / 'dataset' / 'dev.easy.json'
-    pool = []
-    out = []
-    for i, line in enumerate(path.read_text(encoding='utf-8', errors='ignore').splitlines()):
-        if len(out) >= SAMPLE_N:
-            break
-        try:
-            obj = json.loads(line)
-        except Exception:
-            continue
-        ans = obj.get('targets', [None])[0]
-        if not ans:
-            continue
-        rng = seeded_rng(obj.get('idx', str(i)))
-        neg = [x for x in pool if x != ans]
-        rng.shuffle(neg)
-        opts = [ans] + neg[:3]
-        if len(opts) < 4:
-            opts += ['Unknown', 'Not stated', 'Another time point'][:4 - len(opts)]
-        out.append((obj.get('idx', f'timeqa-{i}'), obj.get('context', ''), obj.get('question', ''), opts, [ans], {'split': 'dev.easy'}))
-        pool.append(ans)
-        if len(pool) > 5000:
-            pool.pop(0)
-    return out
+
 
 
 def parse_tracie_line(line):
@@ -1048,20 +932,15 @@ CONVERTERS = {
     'narrative-qa': convert_narrativeqa,
     'pasta': convert_pasta,
     'PIQA': convert_piqa,
-    'qasper': convert_qasper,
     'SI-Bench': convert_si_bench,
     'SocialIQA': convert_socialiqa,
-    'TempReason': convert_tempreason,
     'TimeDial': convert_timedial,
-    'TimeQA': convert_timeqa,
     'tracie': convert_tracie,
     'UDST-DurationQA': convert_udst_durationqa
 }
 
 def main():
     global _v6_cache_path
-
-    OUT.mkdir(exist_ok=True)
 
     # Initialize v6 contradiction cache
     _v6_cache_path = OUT / 'v6_contradiction_cache.json'
@@ -1071,10 +950,11 @@ def main():
     skipped = {}
     examples = []
     noise_report = {}
+    merged_records = []
 
     for ds in ALL_DATASETS:
         if ds not in CONVERTERS:
-            skipped[ds] = SKIP_REASON.get(ds, 'No stable converter implemented for this dataset in sample mode.')
+            skipped[ds] = 'No stable converter implemented for this dataset.'
             continue
         try:
             rows = CONVERTERS[ds]()
@@ -1105,22 +985,13 @@ def main():
                     multi_by_style[style].append(m)
                 single.append(s)
 
-            ddir = OUT / ds / RUN_MODE
-            ddir.mkdir(parents=True, exist_ok=True)
-            legacy_multi = ddir / f'{ds}_multi.jsonl'
-            if legacy_multi.exists():
-                legacy_multi.unlink()
-            (ddir / f'{ds}_single.jsonl').write_text('\n'.join(json.dumps(x, ensure_ascii=False) for x in single), encoding='utf-8')
-            for style in NOISE_STYLES:
-                (ddir / f'{ds}_multi_{style}.jsonl').write_text('\n'.join(json.dumps(x, ensure_ascii=False) for x in multi_by_style[style]), encoding='utf-8')
+            merged_records.extend([*single, *[m for style in NOISE_STYLES for m in multi_by_style[style]]])
 
             summary[ds] = {
                 'status': 'converted',
                 'task_type': task,
                 'sample_size': len(rows),
-                'output_files': [
-                    str((ddir / f'{ds}_single.jsonl').as_posix()),
-                ] + [str((ddir / f'{ds}_multi_{style}.jsonl').as_posix()) for style in NOISE_STYLES]
+                'output_files': [MERGED_OUT.as_posix()],
             }
             noise_report[ds] = {
                 'sample_size': len(rows),
@@ -1138,6 +1009,13 @@ def main():
 
     # Final v6 cache save
     save_v6_cache()
+
+    # Write the single merged benchmark file
+    OUT.mkdir(parents=True, exist_ok=True)
+    with MERGED_OUT.open('w', encoding='utf-8', newline='\n') as fo:
+        for rec in merged_records:
+            fo.write(json.dumps(rec, ensure_ascii=False) + '\n')
+    print(f'Wrote {len(merged_records)} samples to {MERGED_OUT}')
 
     for ds, reason in skipped.items():
         summary[ds] = {
@@ -1221,7 +1099,7 @@ def main():
     print('converted:', sum(1 for v in summary.values() if v.get('status') == 'converted'))
     print('skipped:', sum(1 for v in summary.values() if v.get('status') != 'converted'))
     print('mode:', RUN_MODE)
-    print('done -> data-converted')
+    print('done ->', MERGED_OUT.as_posix())
 
 
 if __name__ == '__main__':
